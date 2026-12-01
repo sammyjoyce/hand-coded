@@ -30,8 +30,9 @@ class Kind(enum.Enum):
 
 LINE_COMMENT_RE = re.compile(r"^\s*(?://|#(?!!?\[)|\*|--)")
 BLOCK_COMMENT_OPEN_RE = re.compile(r"^\s*/\*")
-TRIPLE_QUOTE_RE = re.compile(r'"""|\'\'\'')
-DOCSTRING_OPEN_RE = re.compile(r'^\s*[A-Za-z]{0,2}(?:"""|\'\'\')')
+TRIPLE_QUOTE_RE = re.compile(r"(?<![\'\"`\\])(?:\"{3}|\'{3})")
+DOCSTRING_OPEN_RE = re.compile(r"^\s*[A-Za-z]{0,2}(?:\"{3}|\'{3})")
+TRAILING_COMMENT_RE = re.compile(r"(?://|#).*$")
 
 PSEUDOCODE_RE = re.compile(
     r"\b("
@@ -64,7 +65,7 @@ TEST_DECL_RE = re.compile(
     r"(?:async\s+)?def\s+test_\w+"
     r"|(?:it|test)\s*\("
     r"|func\s+Test(?!Main\s*\()[A-Z0-9_]\w*\s*\("
-    r"|#\[(?:\w+::)*test(?:\(.*\))?\]"
+    r"|#\[(?:\w+::)*test\s*[(\]]"
     r")"
 )
 
@@ -100,7 +101,8 @@ def classify(lines: list[str]) -> list[Kind]:
     kinds: list[Kind] = []
     closer: str | None = None
     inside = Kind.PROSE
-    for line in lines:
+    opened_at = 0
+    for idx, line in enumerate(lines):
         if closer is not None:
             kinds.append(inside)
             if closer in line:
@@ -116,11 +118,22 @@ def classify(lines: list[str]) -> list[Kind]:
         else:
             is_docstring = bool(DOCSTRING_OPEN_RE.match(line))
             kinds.append(Kind.PROSE if is_docstring else Kind.CODE)
-            quote = TRIPLE_QUOTE_RE.search(line)
-            if quote and line.count(quote.group()) % 2:
-                closer = quote.group()
+            quotes = TRIPLE_QUOTE_RE.findall(line)
+            if quotes and quotes.count(quotes[0]) % 2:
+                closer, opened_at = quotes[0], idx
                 inside = Kind.PROSE if is_docstring else Kind.OTHER
+    if closer is not None and closer != "*/":
+        # A string that never closes cannot compile, so its opener was misread.
+        kinds[opened_at + 1 :] = classify(lines[opened_at + 1 :])
     return kinds
+
+
+def comment_text(line: str, kind: Kind) -> str:
+    """Return the part of the line that is a comment or docstring."""
+    if kind is Kind.PROSE:
+        return line
+    trailing = TRAILING_COMMENT_RE.search(line) if kind is Kind.CODE else None
+    return trailing.group() if trailing else ""
 
 
 def check_impl(path: Path) -> tuple[list[str], list[str]]:
@@ -137,17 +150,15 @@ def check_impl(path: Path) -> tuple[list[str], list[str]]:
         if SUBGOAL_MARKER_RE.search(line):
             has_subgoal = True
 
-        if kind is Kind.PROSE:
-            match = PSEUDOCODE_RE.search(line)
-            if match:
-                errors.append(
-                    f"{path}:{idx}: pseudocode phrasing in comment "
-                    f"({match.group(0)!r}); rewrite as an abstract SUBGOAL/INVARIANT"
-                )
-            continue
+        match = PSEUDOCODE_RE.search(comment_text(line, kind))
+        if match:
+            errors.append(
+                f"{path}:{idx}: pseudocode phrasing in comment "
+                f"({match.group(0)!r}); rewrite as an abstract SUBGOAL/INVARIANT"
+            )
 
         stripped = line.strip()
-        if kind is Kind.OTHER or stripped.startswith("if TYPE_CHECKING"):
+        if kind is not Kind.CODE or stripped.startswith("if TYPE_CHECKING"):
             continue
 
         if INDENTED_CONTROL_FLOW_RE.match(line):
@@ -176,8 +187,10 @@ def owned_prose(
     """Return the comment lines that the test at `decl` owns, and the next floor.
 
     A test owns the comment block directly above it and its annotations, and
-    the comment block that opens its body. `floor` is the first line that the
-    previous test does not own, so no line belongs to two tests.
+    the comment block that opens its body. The body opens on the last line of
+    the unbroken run of code that starts at the declaration. `floor` is the
+    first line that the previous test does not own, so no line belongs to two
+    tests.
     """
     head = decl
     for idx in range(decl - 1, floor - 1, -1):
@@ -194,13 +207,12 @@ def owned_prose(
 
     body_top: list[str] = []
     end = decl + 1
-    for idx in range(decl, next_decl):
-        if kinds[idx] is Kind.CODE and BODY_OPEN_RE.search(lines[idx]):
-            end = idx + 1
-            while end < next_decl and kinds[end] is Kind.PROSE:
-                body_top.append(lines[end])
-                end += 1
-            break
+    while end < next_decl and kinds[end] is Kind.CODE:
+        end += 1
+    if BODY_OPEN_RE.search(lines[end - 1]):
+        while end < next_decl and kinds[end] is Kind.PROSE:
+            body_top.append(lines[end])
+            end += 1
 
     return above + body_top, end
 

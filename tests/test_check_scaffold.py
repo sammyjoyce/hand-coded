@@ -182,6 +182,27 @@ class ImplModeTest(ValidatorTestCase):
         self.assertIn("literal.py:9:", output)
         self.assertNotIn("literal.py:3:", output)
 
+    def test_triple_quote_inside_a_string_does_not_hide_later_code(self) -> None:
+        for name, first_line in {
+            "adjacent.ts": """const example = '\"\"\"';""",
+            "spaced.ts": """const hint = "wrap the text in ''' quotes";""",
+        }.items():
+            with self.subTest(name=name):
+                scaffold = f"{first_line}\nfunction f() {{\n  if (ready) run();\n}}\n// TODO\n"
+                output = self.assert_exit(VIOLATION, "impl", name, scaffold)
+                self.assertIn(f"{name}:3:", output)
+
+    def test_pseudocode_in_trailing_comment_is_a_violation(self) -> None:
+        scaffold = dedent(
+            """\
+            def merge(records):
+                # SUBGOAL: Coalesce duplicate records by external ID.
+                raise NotImplementedError  # loop over records and merge by key
+            """
+        )
+        output = self.assert_exit(VIOLATION, "impl", "trailing.py", scaffold)
+        self.assertIn("trailing.py:3:", output)
+
     def test_scaffold_without_subgoal_marker_gets_a_warning(self) -> None:
         scaffold = dedent(
             """\
@@ -246,6 +267,24 @@ CLAIM_PLACEMENTS = {
     "attribute_test.rs": f"""\
         // {CLAIM}
         #[tokio::test(flavor = "multi_thread")]
+        async fn dedups_retries() {{
+            todo!()
+        }}
+        """,
+    "wrapped_fixtures.test.ts": f"""\
+        test("checks out", async ({{
+          page,
+          context,
+        }}) => {{
+          // {CLAIM}
+          throw new Error("TODO: write assertions");
+        }});
+        """,
+    "multiline_attribute_test.rs": f"""\
+        // {CLAIM}
+        #[tokio::test(
+            flavor = "multi_thread"
+        )]
         async fn dedups_retries() {{
             todo!()
         }}
@@ -349,6 +388,30 @@ class ClaimOwnershipTest(ValidatorTestCase):
             }
             """
         self.assert_exit(VIOLATION, "test", "no_claim_test.rs", dedent(text))
+
+    def test_multiline_rust_test_attribute_needs_a_claim(self) -> None:
+        text = """\
+            #[tokio::test(
+                flavor = "multi_thread"
+            )]
+            async fn dedups_retries() {
+                todo!()
+            }
+            """
+        self.assert_exit(VIOLATION, "test", "multiline_test.rs", dedent(text))
+
+    def test_one_line_test_does_not_take_the_claim_of_a_later_group(self) -> None:
+        text = f"""\
+            it("adds", () => expect(add(1, 2)).toBe(3));
+
+            describe("reserveInventory", () => {{
+              // {CLAIM}
+              it("deduplicates", () => {{
+                throw new Error("TODO: write assertions");
+              }});
+            }});
+            """
+        self.assert_only_reported(1, 5, "group_after.test.ts", text)
 
     def test_test_inside_block_comment_needs_no_claim(self) -> None:
         text = """\
