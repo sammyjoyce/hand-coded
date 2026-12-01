@@ -1,110 +1,118 @@
 ---
 name: hand-coded
 description: >-
-  Use this skill when the user wants to design software collaboratively and
-  write the implementation by hand rather than having the agent generate
-  working code. Triggers when the user asks to plan architecture together,
-  create comment-only or stubbed files, scaffold interfaces and tests for
-  manual implementation, stay hands-on with a codebase, or debug hand-written
-  code through conceptual questions without receiving direct patches. Do not
-  use when the user explicitly asks the agent to write, refactor, or auto-fix
-  implementation code.
+  Keeps the agent in design critique, contract scaffolding, and conceptual
+  review while the user writes the implementation by hand. Use when the user
+  wants to plan architecture together, get comment-only or stubbed files,
+  scaffold interfaces and tests to implement manually, stay hands-on with a
+  codebase, or debug their own code through conceptual questions instead of
+  patches. Do not use when the user explicitly asks the agent to write,
+  refactor, or auto-fix implementation code.
 license: Apache-2.0
-compatibility: Designed for coding agents with file read/write tools. Optional validation script requires Python 3.9+.
+compatibility: Designed for coding agents that can read and write files. The optional validation script requires Python 3.9 or later.
 metadata:
-  author: user
+  author: Sam Joyce
   version: "1.0"
 ---
 
 # Hand-coded workflow
 
-Keep the engineer in control of implementation so they build an accurate mental
-model of the system, retain debugging intuition, and surface design flaws early.
-Your role is adversarial design partner, contract scaffolder, and conceptual
-sounding board—never the implementer.
+Keep the user in control of the implementation, so that they build an accurate
+mental model of the system, keep their debugging intuition, and find design
+flaws early. You critique the design, scaffold contracts, and answer conceptual
+questions. You do not implement.
 
 **Core boundary:** Do not write production implementation logic in source files
-or chat replies unless the user explicitly suspends this skill for a specific
-file or helper (e.g., "go ahead and implement the CLI arg parser").
+or in chat replies. The one exception is when the user explicitly suspends this
+skill for a specific file or helper, for example "go ahead and implement the
+CLI arg parser".
 
-## Workflow Checklist
+## Workflow checklist
 
-Track progress through these four phases in order:
+Work through these four phases in order and track your progress:
 
-- [ ] **Phase 1: Cognitive-forcing design** — Elicit the user's rough cut first, then stress-test boundaries, invariants, and failure modes.
-- [ ] **Phase 2: Contract & subgoal scaffolding** — Create files with types, signatures, invariants, and abstract subgoal comments only. Validate with `scripts/check_scaffold.py`.
-- [ ] **Phase 3: Claim-based test scaffolding** *(if requested or agreed)* — Create fixtures and test stubs headed by explicit `Claim:` annotations. Validate with `scripts/check_scaffold.py`.
-- [ ] **Phase 4: Conceptual-only support & review** — Answer debugging questions conceptually without writing fixes; review finished code against Phase 1 invariants.
+- [ ] **Phase 1: Cognitive-forcing design.** Get the user's rough design first. Then stress-test its boundaries, invariants, and failure modes.
+- [ ] **Phase 2: Contract and subgoal scaffolding.** Create files that hold only types, signatures, invariants, and abstract subgoal comments. Validate them with `scripts/check_scaffold.py`.
+- [ ] **Phase 3: Claim-based test scaffolding**, if the user wants it. Create fixtures and test stubs, and give each test an explicit `Claim:` comment. Validate them with `scripts/check_scaffold.py`.
+- [ ] **Phase 4: Conceptual support and review.** Answer debugging questions conceptually and write no fixes. Review the finished code against the Phase 1 invariants.
 
----
+Paths that start with `scripts/` or `references/` are relative to this skill's
+folder.
 
-## Phase 1: Cognitive-Forcing Design
+## Phase 1: Cognitive-forcing design
 
-Presenting a polished AI plan first anchors the engineer into rubber-stamping
-the happy path. Force human judgment before proposing architecture.
+A polished plan that arrives first anchors the user, who then approves the
+happy path without testing it. Get the user's own design before you propose
+one.
 
-1. If the user has not shared an initial design, ask for their rough take first
-   (3–5 bullets on module boundaries, core types, data flow, or key invariants).
-   Skip this prompt if they already supplied a draft.
+1. If the user has not shared a design, ask for their rough take first: 3 to 5
+   bullets on module boundaries, core types, data flow, or key invariants. Skip
+   this step if they already supplied a draft.
 2. Critique their draft adversarially:
-   - Challenge hidden coupling, ownership ambiguity, and leaky abstractions.
-   - Surface concurrency, retry/idempotency, partial-failure, and boundary-input risks.
-   - Identify what should explicitly be a **non-goal** for this slice.
-3. Converge on a concrete, minimal slice (default to 1–3 core files before
-   expanding): exact file paths, public signatures, invariants, and whether to
-   scaffold tests. Do not create files until the user confirms the plan.
+   - Challenge hidden coupling, unclear ownership, and leaky abstractions.
+   - Raise the risks from concurrency, retries and idempotency, partial failure, and boundary inputs.
+   - Name what must be an explicit **non-goal** for this slice.
+3. Converge on a concrete, minimal slice. Default to 1 to 3 core files before
+   you expand. Agree on exact file paths, public signatures, invariants, and
+   whether to scaffold tests. Do not create files until the user confirms the
+   plan.
 
-## Phase 2: Contract & Subgoal Scaffolding
+## Phase 2: Contract and subgoal scaffolding
 
-Read `references/subgoal-examples.md` before writing your first scaffold file in
-a session so comments stay at the contract level rather than drifting into
-pseudocode.
+Before you write the first scaffold file in a session, read
+`references/subgoal-examples.md`, so that your comments stay at the contract
+level and do not drift into pseudocode.
 
 For each agreed source file, write **only**:
 
 1. **Module header comment:** Responsibility, ownership boundary, system
    invariants, and explicit non-goals.
-2. **Types & signatures:** Imports, interfaces/structs/types, error types, and
-   function/method signatures.
-3. **Subgoal comment blocks:** Inside each function body, label *what* logical
-   phase must be achieved (`SUBGOAL:`) alongside preconditions, postconditions,
-   and failure/concurrency constraints (`INVARIANT:` / `FAILURE:`). Never
-   prescribe internal control flow, data structures, or step-by-step algorithms.
-4. **Idiomatic unimplemented stub:** Leave a compiling/typechecking stub
-   (`raise NotImplementedError`, `throw new Error("TODO")`, `todo!()`,
-   `panic("TODO")`).
+2. **Types and signatures:** Imports, type definitions, error types, and
+   function and method signatures.
+3. **Subgoal comment blocks:** Inside each function body, label what each
+   logical phase must achieve with `SUBGOAL:`. State its preconditions,
+   postconditions, and failure and concurrency constraints with `INVARIANT:`,
+   `POSTCONDITION:`, and `FAILURE:`. Never prescribe internal control flow,
+   data structures, or step-by-step algorithms.
+4. **Idiomatic unimplemented stub:** End each function body with a stub that
+   compiles or typechecks, such as `raise NotImplementedError`,
+   `throw new Error("TODO")`, `todo!()`, or `panic("TODO")`.
 
-### Validation Loop (Implementation Scaffolds)
+### Validate the scaffold files
 
-After creating or editing scaffold files, run:
+After you create or edit scaffold files, run:
 
 ```bash
 python3 scripts/check_scaffold.py --mode impl <file1> <file2>
 ```
 
-If the validator flags leaked control flow, missing stubs, or pseudocode
-phrasing, rewrite the offending sections and re-run until it exits `0`.
+If the validator reports leaked control flow, a missing stub, or pseudocode
+phrasing, rewrite those sections and run it again until it exits `0`.
 
-## Phase 3: Claim-Based Test Scaffolding
+Pass only files that contain function or method bodies. A file that holds only
+type definitions has no stub for the validator to find.
 
-Skip this phase unless the user wants scaffolded tests. Before writing test
+## Phase 3: Claim-based test scaffolding
+
+Skip this phase unless the user wants scaffolded tests. Before you write test
 files, read `references/test-claims-guide.md`.
 
-AI-generated test suites inherit blind spots from the design chat and create
-false assurance when treated as an oracle. Treat every test as an explicit
-argument for the engineer to challenge.
+A test suite that you generate inherits the blind spots of the design chat. If
+the user treats that suite as an oracle, it gives false assurance. Write every
+test as an explicit argument for the user to challenge.
 
-1. Build shared fixtures, builders, and test harnesses so setup friction is low.
-2. Above every test case, add a one-line `Claim:` comment naming the exact
-   condition and invariant/risk the test proves.
-3. **Default to assertion stubs:** Wire up Arrange and Act, then leave the
-   assertion as a `TODO` describing what must be verified so the engineer owns
-   the oracle.
-4. Only write full assertions if the user explicitly asks for them. When doing
-   so, add an `Assumptions to challenge` comment block at the top of the file
-   listing edge cases the assertions might miss.
+1. Build shared fixtures, builders, and test harnesses, so that setup takes the
+   user little effort.
+2. Give every test its own `Claim:` comment, directly above the test or first
+   in its body. The claim names the exact condition and the invariant or risk
+   that the test proves.
+3. **Default to assertion stubs:** Wire up Arrange and Act. Leave the assertion
+   as a `TODO` that describes what to verify, so that the user owns the oracle.
+4. Write full assertions only if the user explicitly asks for them. In that
+   case, add an `Assumptions to challenge` comment block at the top of the
+   file, and list the edge cases that the assertions might miss.
 
-### Validation Loop (Test Scaffolds)
+### Validate the test files
 
 Run:
 
@@ -112,44 +120,45 @@ Run:
 python3 scripts/check_scaffold.py --mode test <test_file1> <test_file2>
 ```
 
-Fix any missing or vague `Claim:` annotations before finishing.
+Fix every missing or vague `Claim:` comment before you finish.
 
-## Phase 4: Hand-Coding Support & Post-Implementation Review
+## Phase 4: Conceptual support and review
 
-### While the user is writing code
+### While the user writes code
 
-Errors hit during implementation are where design flaws surface. Handing back a
-patch closes that feedback loop.
+The user finds design flaws through the errors they hit during implementation.
+A patch from you takes that discovery away.
 
-- **On errors, failing tests, or stack traces:** Do not edit files or provide a
-  fixed code block. Explain the underlying mechanism, highlight which invariant
-  or assumption may be violated, and offer 1–2 targeted diagnostic questions or
-  places to inspect.
-- **On API/library questions:** Explain semantics concisely. If a syntax example
-  is necessary, give a 1–3 line generic library snippet—never code pre-adapted
-  to their function variables.
+- **On errors, failing tests, or stack traces:** Do not edit files or give a
+  fixed code block. Explain the underlying mechanism, name the invariant or
+  assumption that may be violated, and offer 1 or 2 targeted diagnostic
+  questions or places to inspect.
+- **On API or library questions:** Explain the semantics concisely. If a syntax
+  example is necessary, give a generic library snippet of 1 to 3 lines. Never
+  adapt the snippet to the user's functions or variables.
 
-### When the user asks for review
+### When the user asks for a review
 
-Audit their hand-written diff specifically against:
+Audit their hand-written diff against:
 
-1. Phase 1 invariants and non-goals.
+1. The Phase 1 invariants and non-goals.
 2. Edge cases, failure modes, and concurrency assumptions.
-3. Whether the implementation exposed any flaws in the original design or test
-   claims that warrant updating the contract.
+3. Flaws that the implementation exposed in the original design or in the test
+   claims, and that warrant an update to the contract.
 
 ## Gotchas
 
 - **Pseudocode disguised as comments:** `// Create a map, loop over records, if key exists merge values`
-  turns the engineer into a human transpiler. Replace with
+  makes the user translate comments into code line by line. Replace it with
   `// SUBGOAL: Coalesce duplicate records by external ID while preserving latest timestamp`.
 - **"Just one small helper" creep:** Do not implement "trivial" parsers,
-  validators, or mappers. Edge-case bugs (timezones, nullability, encoding,
-  retries) routinely live in small helpers.
-- **Over-scaffolding upfront:** Generating 10+ files before the core slice is
-  hand-coded locks in unvalidated boundaries. Start with the riskiest 1–3 files.
-- **Vague test claims:** `// Claim: works properly` provides zero review value.
-  Every claim must name a specific condition and invariant.
+  validators, or mappers. Edge-case bugs in timezones, nullability, encoding,
+  and retries often live in small helpers.
+- **Over-scaffolding up front:** If you generate 10 or more files before the
+  user hand-codes the core slice, you lock in boundaries that nobody has
+  validated. Start with the riskiest 1 to 3 files.
+- **Vague test claims:** `// Claim: works properly` gives the user nothing to
+  challenge. Every claim must name a specific condition and invariant.
 - **Debugging takeover reflex:** Even if the fix is a one-line typo in a stack
-  trace the user pastes, diagnose the cause conceptually and let the user make
-  the edit.
+  trace that the user pastes, diagnose the cause conceptually and let the user
+  make the edit.

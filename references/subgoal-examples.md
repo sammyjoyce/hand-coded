@@ -1,12 +1,12 @@
-# Subgoal Scaffolding Reference
+# Subgoal scaffolding reference
 
 A subgoal comment names **what** invariant or state transition a phase must
-establish, not **how** to code it. Senior engineers experience higher cognitive
-load and miss structural bugs when forced to translate line-by-line pseudocode.
+establish, not **how** to code it. A user who translates line-by-line
+pseudocode checks each line against its comment and stops checking the design.
 
-## Good vs. Bad Comparison (TypeScript)
+## Good and bad examples (TypeScript)
 
-### Bad — Pseudocode (turns coding into mechanical translation)
+### Bad: pseudocode that turns coding into mechanical translation
 
 ```ts
 export async function reserveInventory(
@@ -25,11 +25,12 @@ export async function reserveInventory(
 }
 ```
 
-*Why this fails:* It dictates control flow AND quietly hides a serious bug
-(holding a `FOR UPDATE` DB lock across an external `ledger.recordHold` RPC).
-The engineer translating steps 1–7 is less likely to catch it.
+*Why this fails:* It dictates control flow and hides a serious bug. Step 5
+takes a `FOR UPDATE` row lock, and step 6 holds that lock across the external
+`ledger.recordHold` RPC. A user who translates steps 1 to 7 is unlikely to
+notice.
 
-### Good — Contract & Abstract Subgoals
+### Good: contract and abstract subgoals
 
 ```ts
 /**
@@ -59,11 +60,12 @@ export async function reserveInventory(
 }
 ```
 
-*Why this works:* When the engineer starts implementing the second and third
-subgoals, they immediately confront the lock-vs-RPC tension and choose a real
-pattern (e.g., pending-hold state + outbox or compensating release).
+*Why this works:* To implement the second and third subgoals, the user must
+decide how to hold stock without a lock across the RPC. That decision leads to
+a real pattern, such as a pending-hold state with an outbox, or a compensating
+release.
 
-## Good vs. Bad Comparison (Python)
+## Good and bad examples (Python)
 
 ### Bad
 
@@ -101,11 +103,11 @@ def compact_wal(segments: list[Path], max_bytes: int) -> Path:
     raise NotImplementedError
 ```
 
-## Quick Calibration Checklist
+## Calibration checklist
 
-Before finalizing a scaffold file, verify:
+Before you finalize a scaffold file, verify:
 
 - [ ] No comment dictates a specific loop, conditional branch, or local variable name.
-- [ ] Every function has 2–4 `SUBGOAL:` blocks (if it needs more, the function boundary in Phase 1 is probably too broad).
-- [ ] Failure modes and concurrency constraints are stated where they apply.
+- [ ] Every function has 2 to 4 `SUBGOAL:` blocks. If a function needs more, its boundary from Phase 1 is probably too broad.
+- [ ] Each function states its failure modes and concurrency constraints where they apply.
 - [ ] The file compiles or parses cleanly with only idiomatic stubs.

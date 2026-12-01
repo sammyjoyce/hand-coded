@@ -1,30 +1,38 @@
-# Claim-Based Test Scaffolding Reference
+# Claim-based test scaffolding reference
 
-Tests generated directly from a planning chat often codify the exact blind spots
-agreed on during planning. Requiring an explicit `Claim:` on every test turns
-the test file into a falsifiable design review artifact.
+Tests generated directly from a planning chat often encode the blind spots
+that the chat agreed on. An explicit `Claim:` on every test gives the user a
+statement to disprove.
 
-## Anatomy of a Valid Claim
+## Anatomy of a valid claim
 
-Every test must carry a `Claim:` comment immediately above or at the top of the
-test body following the pattern:
+Put a `Claim:` comment directly above each test, or make it the first comment
+in the test body. A docstring counts as a comment. Decorators and attributes
+can sit between the comment and the test.
+
+Each test needs its own claim. A claim above a `describe` group does not cover
+the tests inside the group.
+
+Follow this pattern:
 
 ```text
-Claim: Under <specific condition/input>, <invariant holds or failure mode is prevented>.
+Claim: Under <specific condition or input>, <invariant holds or failure mode is prevented>.
 ```
+
+Put the condition on the `Claim:` line. The validator reads only that line.
 
 | Quality | Example | Why |
 | --- | --- | --- |
-| **Weak (Reject)** | `Claim: reserveInventory works correctly` | Restates function name; untestable as a design argument. |
-| **Weak (Reject)** | `Claim: handles errors` | Hides which error and what state invariant must survive. |
-| **Strong (Accept)** | `Claim: two concurrent retries with the same idempotencyKey produce one reservation and invoke ledger.recordHold at most once` | Names concurrency trigger + observable invariant. |
-| **Strong (Accept)** | `Claim: a ledger RPC timeout leaves no stock permanently locked and marks the hold recoverable` | Names failure mode + recovery invariant. |
+| **Weak (Reject)** | `Claim: reserveInventory works correctly` | Restates the function name. It gives the user nothing to disprove. |
+| **Weak (Reject)** | `Claim: handles errors` | Hides which error occurs and which state invariant must survive. |
+| **Strong (Accept)** | `Claim: two concurrent retries with the same idempotencyKey produce one reservation and invoke ledger.recordHold at most once` | Names the concurrency trigger and an observable invariant. |
+| **Strong (Accept)** | `Claim: a ledger RPC timeout leaves no stock permanently locked and marks the hold recoverable` | Names the failure mode and the recovery invariant. |
 
-## Default Mode: Assertion Stubs
+## Default mode: assertion stubs
 
 Unless the user explicitly requests full assertions, build the fixtures and
-arrange/act scaffolding, then leave assertions as TODOs so the engineer actively
-verifies the expected contract.
+the Arrange and Act steps. Leave each assertion as a TODO, so that the user
+works out the expected contract.
 
 ```ts
 describe("reserveInventory", () => {
@@ -53,19 +61,22 @@ describe("reserveInventory", () => {
       skuB: { stock: 1, qty: 3 },
     });
 
-    // TODO(assert): Verify rejection error type and confirm skuA stock remains 5
-    // and ledger.recordHold was never invoked.
+    const [outcome] = await Promise.allSettled([reserveInventory(req, db, ledger)]);
+
+    // TODO(assert): Verify that outcome is a rejection with the expected error
+    // type, that skuA stock remains 5, and that ledger.recordHold was never
+    // invoked.
     throw new Error("TODO: write assertions");
   });
 });
 ```
 
-## Full-Assertion Mode (Only When Explicitly Requested)
+## Full-assertion mode, only on explicit request
 
 If the user asks for working assertions up front:
 
 1. Still attach a `Claim:` to every test.
-2. Add an `Assumptions to challenge` block at the top of the file calling out
-   2–4 assumptions baked into the tests (e.g., clock source, error taxonomy,
-   isolation level, mock fidelity) so the engineer audits the oracle before
-   trusting a green run.
+2. Add an `Assumptions to challenge` block at the top of the file. Name 2 to 4
+   assumptions that the tests depend on, such as the clock source, the error
+   taxonomy, the isolation level, or mock fidelity. The user can then audit
+   the oracle before they trust a green run.
