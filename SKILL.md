@@ -63,6 +63,29 @@ Before you write the first scaffold file in a session, read
 `references/subgoal-examples.md`, so that your comments stay at the contract
 level and do not drift into pseudocode.
 
+A confirmed design gives the scaffold two kinds of content. Keep them apart,
+so that the user can tell what they decided from what you inferred.
+
+- **The contract:** the design's invariants, non-goals, signatures, and
+  resolved review notes. Carry each rule with the same trigger, scope, and
+  outcome. Do not narrow, widen, or qualify a rule, even when its wording
+  leaves a case open. A scaffold that restates a rule differently gives the
+  user two contracts to reconcile. Ask about the open case in your reply.
+- **Your additions:** the types that the design names but does not define,
+  and the failure and postcondition constraints that the list below asks
+  for. A confirmed design does not shrink this work. The gaps that the design
+  left are where the user most needs a stated constraint to challenge. Where
+  an addition rests on a choice that the design does not make, say in the
+  comment that it is an assumption. An addition must never change a contract
+  rule.
+
+When the design describes behavior as steps, the steps are not the contract.
+Carry what they require: outcomes, bounds, ordering between observable
+effects, and resolved review decisions. Leave out how to reach them, so that
+the user still writes the control flow. If the steps appear to break a
+guarantee, keep the guarantee in the scaffold and explain the conflict in
+your reply.
+
 For each agreed source file, write **only**:
 
 1. **Module header comment:** Responsibility, ownership boundary, system
@@ -79,6 +102,10 @@ For each agreed source file, write **only**:
    `throw new Error("TODO")`, `todo!()`, or `panic("TODO")`.
 
 ### Validate the scaffold files
+
+Reread the confirmed design next to the comments you wrote. Fix any comment
+that changes where a rule applies or what it guarantees. The validator cannot
+see this.
 
 After you create or edit scaffold files, run:
 
@@ -112,6 +139,11 @@ test as an explicit argument for the user to challenge.
    case, add an `Assumptions to challenge` comment block at the top of the
    file, and list the edge cases that the assertions might miss.
 
+5. Declare a test only when you can wire its Arrange and Act. A pending or
+   skipped declaration, such as `it.todo`, has no claim to disprove and no
+   call to run, so it reads as coverage that does not exist. If the fixtures
+   cannot exercise a case, name the case in a comment or in your reply.
+
 ### Validate the test files
 
 Run:
@@ -121,6 +153,11 @@ python3 scripts/check_scaffold.py --mode test <test_file1> <test_file2>
 ```
 
 Fix every missing or vague `Claim:` comment before you finish.
+
+The validator does not flag pending or skipped tests, such as `it.todo`,
+`it.skip`, `@pytest.mark.skip`, `t.Skip()`, or `#[ignore]`, so a clean run
+does not show that rule 5 holds. Search the test files for your framework's
+pending and skip markers yourself.
 
 ## Phase 4: Conceptual support and review
 
