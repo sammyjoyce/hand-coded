@@ -6,9 +6,11 @@ statement to disprove.
 
 ## Anatomy of a valid claim
 
-Put a `Claim:` comment directly above each test, or make it the first comment
-in the test body. A docstring counts as a comment. Decorators and attributes
-can sit between the comment and the test.
+Put a `Claim:` comment on its own line directly above each test, or make it
+the first comment in the test body. A docstring counts as a comment.
+Decorators and attributes can sit between the comment and the test. A blank
+line or a statement between them breaks the link, and a claim that trails code
+on the same line does not count.
 
 Each test needs its own claim. A claim above a `describe` group does not cover
 the tests inside the group.
