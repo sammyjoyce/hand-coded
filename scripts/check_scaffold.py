@@ -28,7 +28,7 @@ class Kind(enum.Enum):
     OTHER = "blank line, or the inside of a multi-line string literal"
 
 
-LINE_COMMENT_RE = re.compile(r"^\s*(?://|#|\*|--)")
+LINE_COMMENT_RE = re.compile(r"^\s*(?://|#(?!!?\[)|\*|--)")
 BLOCK_COMMENT_OPEN_RE = re.compile(r"^\s*/\*")
 TRIPLE_QUOTE_RE = re.compile(r'"""|\'\'\'')
 DOCSTRING_OPEN_RE = re.compile(r'^\s*[A-Za-z]{0,2}(?:"""|\'\'\')')
@@ -63,12 +63,16 @@ TEST_DECL_RE = re.compile(
     r"^\s*(?:"
     r"(?:async\s+)?def\s+test_\w+"
     r"|(?:it|test)\s*\("
-    r"|func\s+Test[A-Z0-9_]\w*\s*\("
-    r"|#\[(?:tokio::)?test\]"
+    r"|func\s+Test(?!Main\s*\()[A-Z0-9_]\w*\s*\("
+    r"|#\[(?:\w+::)*test(?:\(.*\))?\]"
     r")"
 )
 
+ANNOTATION_RE = re.compile(r"^\s*(?:@\w|#!?\[)")
+BODY_OPEN_RE = re.compile(r"[{:]\s*(?:(?://|#).*)?$")
+
 CLAIM_RE = re.compile(r"\bclaim\s*:\s*(.+)", re.IGNORECASE)
+CLAIM_TRAILER = " \t*/\"'"
 
 VAGUE_CLAIM_RE = re.compile(
     r"^(?:"
@@ -165,30 +169,65 @@ def check_impl(path: Path) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
+def owned_prose(
+    lines: list[str], kinds: list[Kind], decl: int, next_decl: int, floor: int
+) -> tuple[list[str], int]:
+    """Return the comment lines that the test at `decl` owns, and the next floor.
+
+    A test owns the comment block directly above it and its annotations, and
+    the comment block that opens its body. `floor` is the first line that the
+    previous test does not own, so no line belongs to two tests.
+    """
+    head = decl
+    for idx in range(decl - 1, floor - 1, -1):
+        if kinds[idx] is not Kind.CODE:
+            break
+        if ANNOTATION_RE.match(lines[idx]):
+            head = idx
+
+    above: list[str] = []
+    for idx in range(head - 1, floor - 1, -1):
+        if kinds[idx] is not Kind.PROSE:
+            break
+        above.append(lines[idx])
+
+    body_top: list[str] = []
+    end = decl + 1
+    for idx in range(decl, next_decl):
+        if kinds[idx] is Kind.CODE and BODY_OPEN_RE.search(lines[idx]):
+            end = idx + 1
+            while end < next_decl and kinds[end] is Kind.PROSE:
+                body_top.append(lines[end])
+                end += 1
+            break
+
+    return above + body_top, end
+
+
 def check_test(path: Path) -> tuple[list[str], list[str]]:
     lines = read_lines(path)
+    kinds = classify(lines)
     errors: list[str] = []
     warnings: list[str] = []
 
-    test_count = 0
-    for idx, line in enumerate(lines):
-        if not TEST_DECL_RE.match(line):
-            continue
-        test_count += 1
-        window_start = max(0, idx - 5)
-        window_end = min(len(lines), idx + 4)
-        claim_text: str | None = None
+    decls = [
+        idx
+        for idx, line in enumerate(lines)
+        if kinds[idx] is Kind.CODE and TEST_DECL_RE.match(line)
+    ]
+    floor = 0
+    for decl, next_decl in zip(decls, decls[1:] + [len(lines)]):
+        prose, floor = owned_prose(lines, kinds, decl, next_decl, floor)
+        claims = (CLAIM_RE.search(line) for line in prose)
+        claim_text = next(
+            (match.group(1).strip(CLAIM_TRAILER) for match in claims if match), None
+        )
 
-        for probe in lines[window_start:window_end]:
-            match = CLAIM_RE.search(probe)
-            if match:
-                claim_text = match.group(1).strip()
-                break
-
-        line_no = idx + 1
+        line_no = decl + 1
         if claim_text is None:
             errors.append(
-                f"{path}:{line_no}: test declaration missing nearby 'Claim:' comment"
+                f"{path}:{line_no}: test has no 'Claim:' comment; "
+                "put one directly above the test or first in its body"
             )
         elif VAGUE_CLAIM_RE.match(claim_text) or len(claim_text.split()) < 4:
             errors.append(
@@ -196,7 +235,7 @@ def check_test(path: Path) -> tuple[list[str], list[str]]:
                 "state the specific condition and invariant"
             )
 
-    if test_count == 0:
+    if not decls:
         warnings.append(
             f"{path}: no recognized test declarations found "
             "(checked Python pytest, JS/TS it/test, Go func Test*, Rust #[test])"

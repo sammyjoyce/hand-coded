@@ -182,11 +182,204 @@ class ImplModeTest(ValidatorTestCase):
         self.assertIn("literal.py:9:", output)
         self.assertNotIn("literal.py:3:", output)
 
+    def test_scaffold_without_subgoal_marker_gets_a_warning(self) -> None:
+        scaffold = dedent(
+            """\
+            export function reserve(): void {
+              // INVARIANT: Concurrent retries converge to one reservation.
+              throw new Error("TODO");
+            }
+            """
+        )
+        output = self.assert_exit(PASSED, "impl", "invariant.ts", scaffold)
+        self.assertIn("WARN", output)
+
+
+CLAIM = "Claim: two concurrent retries with one key leave one reservation row."
+
+CLAIM_PLACEMENTS = {
+    "above_decorator_test.py": f'''\
+        # {CLAIM}
+        @pytest.mark.asyncio
+        async def test_dedup():
+            raise NotImplementedError("TODO: write assertions")
+        ''',
+    "above_multiline_decorator_test.py": f'''\
+        # {CLAIM}
+        @pytest.mark.parametrize(
+            "key",
+            ["", " "],
+        )
+        def test_dedup(key):
+            raise NotImplementedError("TODO: write assertions")
+        ''',
+    "docstring_test.py": f'''\
+        def test_dedup():
+            """{CLAIM}"""
+            raise NotImplementedError("TODO: write assertions")
+        ''',
+    "multiline_signature_test.py": f'''\
+        def test_dedup(
+            db,
+            ledger,
+            request_factory,
+        ):
+            """
+            {CLAIM}
+            """
+            raise NotImplementedError("TODO: write assertions")
+        ''',
+    "body_comment.test.ts": f"""\
+        it("deduplicates", async () => {{
+          // {CLAIM}
+          throw new Error("TODO: write assertions");
+        }});
+        """,
+    "jsdoc.test.ts": f"""\
+        /**
+         * {CLAIM}
+         */
+        it("deduplicates", async () => {{
+          throw new Error("TODO: write assertions");
+        }});
+        """,
+    "attribute_test.rs": f"""\
+        // {CLAIM}
+        #[tokio::test(flavor = "multi_thread")]
+        async fn dedups_retries() {{
+            todo!()
+        }}
+        """,
+    "body_comment_test.rs": f"""\
+        #[test]
+        fn dedups_retries() {{
+            // {CLAIM}
+            todo!()
+        }}
+        """,
+    "reserve_test.go": f"""\
+        func TestMain(m *testing.M) {{
+        \tos.Exit(m.Run())
+        }}
+
+        // {CLAIM}
+        func TestDedup(t *testing.T) {{
+        \tpanic("TODO: write assertions")
+        }}
+        """,
+}
+
+
+class ClaimOwnershipTest(ValidatorTestCase):
+    def assert_only_reported(self, reported: int, unreported: int, filename: str, text: str) -> None:
+        output = self.assert_exit(VIOLATION, "test", filename, dedent(text))
+        self.assertIn(f"{filename}:{reported}:", output)
+        self.assertNotIn(f"{filename}:{unreported}:", output)
+
+    def test_each_documented_placement_passes(self) -> None:
+        for filename, text in CLAIM_PLACEMENTS.items():
+            with self.subTest(filename=filename):
+                output = self.assert_exit(PASSED, "test", filename, dedent(text))
+                self.assertNotIn("no recognized test declarations", output)
+
+    def test_claim_above_one_test_does_not_cover_the_next_test(self) -> None:
+        text = f'''\
+            # {CLAIM}
+            def test_dedup():
+                raise NotImplementedError("TODO: write assertions")
+
+
+            def test_rollback():
+                raise NotImplementedError("TODO: write assertions")
+            '''
+        self.assert_only_reported(6, 2, "above_test.py", text)
+
+    def test_claim_above_one_test_does_not_cover_the_previous_test(self) -> None:
+        text = f'''\
+            def test_dedup():
+                raise NotImplementedError("TODO: write assertions")
+            # {CLAIM}
+            def test_rollback():
+                raise NotImplementedError("TODO: write assertions")
+            '''
+        self.assert_only_reported(1, 4, "below_test.py", text)
+
+    def test_docstring_claim_does_not_cover_the_next_test(self) -> None:
+        text = f'''\
+            def test_dedup():
+                """{CLAIM}"""
+            def test_rollback():
+                raise NotImplementedError("TODO: write assertions")
+            '''
+        self.assert_only_reported(3, 1, "docstring_only_test.py", text)
+
+    def test_claim_above_a_group_does_not_cover_a_test_in_the_group(self) -> None:
+        text = f"""\
+            // {CLAIM}
+            describe("reserveInventory", () => {{
+              it("deduplicates", () => {{
+                throw new Error("TODO: write assertions");
+              }});
+            }});
+            """
+        self.assert_exit(VIOLATION, "test", "group.test.ts", dedent(text))
+
+    def test_the_word_claim_in_code_is_not_a_claim(self) -> None:
+        text = """\
+            it("pays the insured party once", () => {
+              const claim: InsuranceClaim = makeClaim({ amount: 5 });
+              throw new Error("TODO: write assertions");
+            });
+            """
+        self.assert_exit(VIOLATION, "test", "insurance.test.ts", dedent(text))
+
+    def test_vague_claim_in_one_line_docstring_is_a_violation(self) -> None:
+        text = '''\
+            def test_dedup():
+                """Claim: it works as expected"""
+                raise NotImplementedError("TODO: write assertions")
+            '''
+        self.assert_exit(VIOLATION, "test", "vague_test.py", dedent(text))
+
+    def test_rust_test_attribute_with_arguments_needs_a_claim(self) -> None:
+        text = """\
+            #[tokio::test(flavor = "multi_thread")]
+            async fn dedups_retries() {
+                todo!()
+            }
+            """
+        self.assert_exit(VIOLATION, "test", "no_claim_test.rs", dedent(text))
+
+    def test_test_inside_block_comment_needs_no_claim(self) -> None:
+        text = """\
+            /*
+            it("is disabled", () => {});
+            */
+            """
+        self.assert_exit(PASSED, "test", "disabled.test.ts", dedent(text))
+
 
 class FileAccessTest(ValidatorTestCase):
     def test_missing_file_is_unreadable(self) -> None:
         result = self.run_validator("impl", self.workdir / "missing.ts")
         self.assertEqual(UNREADABLE, result.returncode, result.stdout + result.stderr)
+
+    def test_file_that_is_not_utf8_is_unreadable(self) -> None:
+        path = self.workdir / "latin1.test.ts"
+        path.write_bytes(b'// Claim: caf\xe9 orders keep one reservation under retry\nit("x", () => {});\n')
+        result = self.run_validator("test", path)
+        output = result.stdout + result.stderr
+        self.assertEqual(UNREADABLE, result.returncode, output)
+        self.assertNotIn("Traceback", output)
+
+    def test_byte_order_mark_does_not_hide_the_first_line(self) -> None:
+        path = self.workdir / "bom.py"
+        path.write_bytes(
+            b"\xef\xbb\xbf# Create a map and loop over the records\n"
+            b"def merge():\n    raise NotImplementedError\n"
+        )
+        result = self.run_validator("impl", path)
+        self.assertEqual(VIOLATION, result.returncode, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
