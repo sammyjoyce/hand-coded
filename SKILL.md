@@ -1,5 +1,5 @@
 ---
-name: hand-coded-scaffold
+name: hand-coded
 description: >-
   Use this skill when the user wants to design software collaboratively and
   write the implementation by hand rather than having the agent generate
@@ -16,7 +16,7 @@ metadata:
   version: "1.0"
 ---
 
-# Hand-Coded Scaffold Workflow
+# Hand-coded workflow
 
 Keep the engineer in control of implementation so they build an accurate mental
 model of the system, retain debugging intuition, and surface design flaws early.
