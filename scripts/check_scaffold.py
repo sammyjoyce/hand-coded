@@ -8,7 +8,7 @@ Usage:
 Exit codes:
   0 - All checks passed (warnings may still be printed)
   1 - One or more guardrail violations found
-  2 - Usage or file I/O error
+  2 - Usage error, or a file that cannot be read as UTF-8 text
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ STUB_MARKER_RE = re.compile(
     r"(?:NotImplementedError|TODO|todo!\(|unimplemented!\(|panic\(|throw\s+new\s+Error)"
 )
 
-SUBGOAL_MARKER_RE = re.compile(r"\b(?:SUBGOAL|INVARIANT|POSTCONDITION)\s*:")
+SUBGOAL_MARKER_RE = re.compile(r"\bSUBGOAL\s*:")
 
 TEST_DECL_RE = re.compile(
     r"^\s*(?:"
@@ -89,8 +89,8 @@ VAGUE_CLAIM_RE = re.compile(
 
 def read_lines(path: Path) -> list[str]:
     try:
-        return path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+        return path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
         print(f"ERROR: Could not read {path}: {exc}", file=sys.stderr)
         sys.exit(2)
 
@@ -159,11 +159,12 @@ def check_impl(path: Path) -> tuple[list[str], list[str]]:
     if not has_stub:
         errors.append(
             f"{path}: no unimplemented stub marker found "
-            "(expected NotImplementedError, TODO, todo!(), unimplemented!(), or panic())"
+            "(expected NotImplementedError, TODO, todo!(), unimplemented!(), panic(), "
+            "or throw new Error)"
         )
     if not has_subgoal:
         warnings.append(
-            f"{path}: no SUBGOAL:/INVARIANT: markers found; verify subgoals are explicit"
+            f"{path}: no SUBGOAL: marker found; label what each function body must achieve"
         )
 
     return errors, warnings
