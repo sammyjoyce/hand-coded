@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from textwrap import dedent
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "check_scaffold.py"
@@ -100,6 +101,86 @@ class DocumentedExamplesTest(ValidatorTestCase):
         comment = "// Claim: works properly"
         self.assertIn(comment, SKILL)
         self.assert_exit(VIOLATION, "test", "gotcha.test.ts", f"{comment}\nit('x', () => {{}});\n")
+
+
+class ImplModeTest(ValidatorTestCase):
+    def test_wrapped_docstring_line_is_not_control_flow(self) -> None:
+        scaffold = dedent(
+            '''\
+            """
+            Responsibility: Merge immutable WAL segments into a bounded snapshot
+              for downstream readers.
+            """
+
+
+            def compact_wal(segments):
+                # SUBGOAL: Publish the compacted segment atomically.
+                raise NotImplementedError
+            '''
+        )
+        self.assert_exit(PASSED, "impl", "header.py", scaffold)
+
+    def test_wrapped_block_comment_line_is_not_control_flow(self) -> None:
+        scaffold = dedent(
+            """\
+            /*
+              Responsibility: Coordinate stock holds
+                for incoming orders.
+            */
+            export function reserve(): void {
+              // SUBGOAL: Validate request boundaries.
+              throw new Error("TODO");
+            }
+            """
+        )
+        self.assert_exit(PASSED, "impl", "header.ts", scaffold)
+
+    def test_pseudocode_in_docstring_is_a_violation(self) -> None:
+        scaffold = dedent(
+            '''\
+            def compact_wal(segments):
+                """Create an empty dict, then loop over the segments in order."""
+                # SUBGOAL: Publish the compacted segment atomically.
+                raise NotImplementedError
+            '''
+        )
+        self.assert_exit(VIOLATION, "impl", "docstring.py", scaffold)
+
+    def test_control_flow_after_docstring_is_a_violation(self) -> None:
+        scaffold = dedent(
+            '''\
+            """
+            Responsibility: Merge immutable WAL segments.
+            """
+
+
+            def compact_wal(segments):
+                # SUBGOAL: Publish the compacted segment atomically.
+                for segment in segments:
+                    raise NotImplementedError
+            '''
+        )
+        output = self.assert_exit(VIOLATION, "impl", "leak.py", scaffold)
+        self.assertIn("leak.py:8:", output)
+
+    def test_control_flow_after_string_literal_is_a_violation(self) -> None:
+        scaffold = dedent(
+            '''\
+            QUERY = """
+                select id from holds
+                for update
+            """
+
+
+            def lock_holds(rows):
+                # SUBGOAL: Lock the holds that belong to one order.
+                for row in rows:
+                    raise NotImplementedError
+            '''
+        )
+        output = self.assert_exit(VIOLATION, "impl", "literal.py", scaffold)
+        self.assertIn("literal.py:9:", output)
+        self.assertNotIn("literal.py:3:", output)
 
 
 class FileAccessTest(ValidatorTestCase):

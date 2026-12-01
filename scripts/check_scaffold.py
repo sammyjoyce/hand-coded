@@ -14,11 +14,24 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import enum
 import re
 import sys
 from pathlib import Path
 
-COMMENT_RE = re.compile(r"^\s*(?://|#|/\*|\*|--)")
+
+class Kind(enum.Enum):
+    """What one source line holds."""
+
+    PROSE = "comment or docstring text"
+    CODE = "code"
+    OTHER = "blank line, or the inside of a multi-line string literal"
+
+
+LINE_COMMENT_RE = re.compile(r"^\s*(?://|#|\*|--)")
+BLOCK_COMMENT_OPEN_RE = re.compile(r"^\s*/\*")
+TRIPLE_QUOTE_RE = re.compile(r'"""|\'\'\'')
+DOCSTRING_OPEN_RE = re.compile(r'^\s*[A-Za-z]{0,2}(?:"""|\'\'\')')
 
 PSEUDOCODE_RE = re.compile(
     r"\b("
@@ -78,6 +91,34 @@ def read_lines(path: Path) -> list[str]:
         sys.exit(2)
 
 
+def classify(lines: list[str]) -> list[Kind]:
+    """Return the kind of each line, tracking block comments and triple-quoted strings."""
+    kinds: list[Kind] = []
+    closer: str | None = None
+    inside = Kind.PROSE
+    for line in lines:
+        if closer is not None:
+            kinds.append(inside)
+            if closer in line:
+                closer = None
+        elif not line.strip():
+            kinds.append(Kind.OTHER)
+        elif BLOCK_COMMENT_OPEN_RE.match(line):
+            kinds.append(Kind.PROSE)
+            if "*/" not in line:
+                closer, inside = "*/", Kind.PROSE
+        elif LINE_COMMENT_RE.match(line):
+            kinds.append(Kind.PROSE)
+        else:
+            is_docstring = bool(DOCSTRING_OPEN_RE.match(line))
+            kinds.append(Kind.PROSE if is_docstring else Kind.CODE)
+            quote = TRIPLE_QUOTE_RE.search(line)
+            if quote and line.count(quote.group()) % 2:
+                closer = quote.group()
+                inside = Kind.PROSE if is_docstring else Kind.OTHER
+    return kinds
+
+
 def check_impl(path: Path) -> tuple[list[str], list[str]]:
     lines = read_lines(path)
     errors: list[str] = []
@@ -86,13 +127,13 @@ def check_impl(path: Path) -> tuple[list[str], list[str]]:
     has_stub = False
     has_subgoal = False
 
-    for idx, line in enumerate(lines, start=1):
+    for idx, (line, kind) in enumerate(zip(lines, classify(lines)), start=1):
         if STUB_MARKER_RE.search(line):
             has_stub = True
         if SUBGOAL_MARKER_RE.search(line):
             has_subgoal = True
 
-        if COMMENT_RE.match(line):
+        if kind is Kind.PROSE:
             match = PSEUDOCODE_RE.search(line)
             if match:
                 errors.append(
@@ -102,7 +143,7 @@ def check_impl(path: Path) -> tuple[list[str], list[str]]:
             continue
 
         stripped = line.strip()
-        if not stripped or stripped.startswith("if TYPE_CHECKING"):
+        if kind is Kind.OTHER or stripped.startswith("if TYPE_CHECKING"):
             continue
 
         if INDENTED_CONTROL_FLOW_RE.match(line):
