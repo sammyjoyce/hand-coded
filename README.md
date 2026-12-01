@@ -26,15 +26,32 @@ The `skills-ref` 0.1.1 release on PyPI installs the command as `agentskills`. To
 uvx --from skills-ref agentskills validate ./hand-coded
 ```
 
+## Test the scaffold validator
+
+`scripts/check_scaffold.py` checks the files that the skill tells the agent to write. The tests run the script on every example in `references/`, so an example and the script cannot disagree unnoticed. From the repo root, run:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+The tests need Python 3.9 or later and no extra packages.
+
 ## Layout
 
 ```text
 hand-coded/
 ├── SKILL.md
 ├── README.md
+├── LICENSE
 ├── references/
 │   ├── subgoal-examples.md
 │   └── test-claims-guide.md
-└── scripts/
-    └── check_scaffold.py
+├── scripts/
+│   └── check_scaffold.py
+└── tests/
+    └── test_check_scaffold.py
 ```
+
+## License
+
+Apache-2.0. See `LICENSE`.
