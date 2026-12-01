@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Validate hand-coded scaffold files against Agent Skill guardrails.
+
+Usage:
+  python3 scripts/check_scaffold.py --mode impl path/to/file.ts [...]
+  python3 scripts/check_scaffold.py --mode test path/to/file.test.ts [...]
+
+Exit codes:
+  0 - All checks passed (warnings may still be printed)
+  1 - One or more guardrail violations found
+  2 - Usage or file I/O error
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+COMMENT_RE = re.compile(r"^\s*(?://|#|/\*|\*|--)")
+
+PSEUDOCODE_RE = re.compile(
+    r"\b("
+    r"create an? (?:empty )?(?:map|dict|list|array|set|object)"
+    r"|initialize an? "
+    r"|loop (?:over|through)"
+    r"|iterate (?:over|through)"
+    r"|for each (?:item|element|entry|record)"
+    r"|if .+ then "
+    r"|(?:append|push) .+ to "
+    r"|increment (?:the )?(?:counter|count|index)"
+    r"|return (?:true|false|null|none) if "
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Indented control-flow keywords strongly suggest leaked implementation logic.
+INDENTED_CONTROL_FLOW_RE = re.compile(
+    r"^[ \t]+(?:for|while|switch|if|elif|else|try|catch)\b(?:\s*[\(:{]|\s+\S)"
+)
+
+STUB_MARKER_RE = re.compile(
+    r"(?:NotImplementedError|TODO|todo!\(|unimplemented!\(|panic\(|throw\s+new\s+Error)"
+)
+
+SUBGOAL_MARKER_RE = re.compile(r"\b(?:SUBGOAL|INVARIANT|POSTCONDITION)\s*:")
+
+TEST_DECL_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:async\s+)?def\s+test_\w+"
+    r"|(?:it|test)\s*\("
+    r"|func\s+Test[A-Z0-9_]\w*\s*\("
+    r"|#\[(?:tokio::)?test\]"
+    r")"
+)
+
+CLAIM_RE = re.compile(r"\bclaim\s*:\s*(.+)", re.IGNORECASE)
+
+VAGUE_CLAIM_RE = re.compile(
+    r"^(?:"
+    r"(?:it\s+)?works?(?:\s+correctly|\s+properly|\s+as\s+expected)?"
+    r"|should\s+work"
+    r"|handles?\s+(?:it|this|errors?|cases?)"
+    r"|returns?\s+(?:expected|correct|valid)(?:\s+result|\s+value)?"
+    r"|passes?"
+    r"|is\s+valid"
+    r")\.?$",
+    re.IGNORECASE,
+)
+
+
+def read_lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        print(f"ERROR: Could not read {path}: {exc}", file=sys.stderr)
+        sys.exit(2)
+
+
+def check_impl(path: Path) -> tuple[list[str], list[str]]:
+    lines = read_lines(path)
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    has_stub = False
+    has_subgoal = False
+
+    for idx, line in enumerate(lines, start=1):
+        if STUB_MARKER_RE.search(line):
+            has_stub = True
+        if SUBGOAL_MARKER_RE.search(line):
+            has_subgoal = True
+
+        if COMMENT_RE.match(line):
+            match = PSEUDOCODE_RE.search(line)
+            if match:
+                errors.append(
+                    f"{path}:{idx}: pseudocode phrasing in comment "
+                    f"({match.group(0)!r}); rewrite as an abstract SUBGOAL/INVARIANT"
+                )
+            continue
+
+        stripped = line.strip()
+        if not stripped or stripped.startswith("if TYPE_CHECKING"):
+            continue
+
+        if INDENTED_CONTROL_FLOW_RE.match(line):
+            errors.append(
+                f"{path}:{idx}: indented control-flow statement detected "
+                f"({stripped[:60]!r}); remove implementation code from scaffold"
+            )
+
+    if not has_stub:
+        errors.append(
+            f"{path}: no unimplemented stub marker found "
+            "(expected NotImplementedError, TODO, todo!(), unimplemented!(), or panic())"
+        )
+    if not has_subgoal:
+        warnings.append(
+            f"{path}: no SUBGOAL:/INVARIANT: markers found; verify subgoals are explicit"
+        )
+
+    return errors, warnings
+
+
+def check_test(path: Path) -> tuple[list[str], list[str]]:
+    lines = read_lines(path)
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    test_count = 0
+    for idx, line in enumerate(lines):
+        if not TEST_DECL_RE.match(line):
+            continue
+        test_count += 1
+        window_start = max(0, idx - 5)
+        window_end = min(len(lines), idx + 4)
+        claim_text: str | None = None
+
+        for probe in lines[window_start:window_end]:
+            match = CLAIM_RE.search(probe)
+            if match:
+                claim_text = match.group(1).strip()
+                break
+
+        line_no = idx + 1
+        if claim_text is None:
+            errors.append(
+                f"{path}:{line_no}: test declaration missing nearby 'Claim:' comment"
+            )
+        elif VAGUE_CLAIM_RE.match(claim_text) or len(claim_text.split()) < 4:
+            errors.append(
+                f"{path}:{line_no}: 'Claim:' is too vague ({claim_text!r}); "
+                "state the specific condition and invariant"
+            )
+
+    if test_count == 0:
+        warnings.append(
+            f"{path}: no recognized test declarations found "
+            "(checked Python pytest, JS/TS it/test, Go func Test*, Rust #[test])"
+        )
+
+    return errors, warnings
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description="Validate hand-coded scaffold files and claim-based test stubs."
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("impl", "test"),
+        required=True,
+        help="Validation mode: 'impl' for source scaffolds, 'test' for test scaffolds.",
+    )
+    parser.add_argument("files", nargs="+", type=Path, help="Files to validate.")
+    args = parser.parse_args(argv)
+
+    all_errors: list[str] = []
+    all_warnings: list[str] = []
+
+    checker = check_impl if args.mode == "impl" else check_test
+    for file_path in args.files:
+        errs, warns = checker(file_path)
+        all_errors.extend(errs)
+        all_warnings.extend(warns)
+
+    for warning in all_warnings:
+        print(f"WARN:  {warning}")
+    for error in all_errors:
+        print(f"ERROR: {error}", file=sys.stderr)
+
+    if all_errors:
+        print(
+            f"\nFAILED: {len(all_errors)} violation(s), {len(all_warnings)} warning(s).",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(
+        f"OK: {len(args.files)} file(s) passed --mode {args.mode} "
+        f"({len(all_warnings)} warning(s))."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
