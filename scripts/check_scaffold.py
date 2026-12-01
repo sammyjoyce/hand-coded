@@ -18,6 +18,7 @@ import enum
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple, Pattern
 
 
 class Kind(enum.Enum):
@@ -28,11 +29,48 @@ class Kind(enum.Enum):
     OTHER = "blank line, or the inside of a multi-line string literal"
 
 
+class Line(NamedTuple):
+    """One source line, split so that each check reads only the part it judges.
+
+    `code` is the code with string literals and comments removed. `comment`
+    is the comment or docstring text.
+    """
+
+    kind: Kind
+    code: str
+    comment: str
+
+
+class Framework(NamedTuple):
+    """How one test framework declares a test and opens its body.
+
+    `depth` is the bracket depth, counted from the declaration, at which the
+    body opens. A test that is a call takes its body as an argument, so its
+    body opens one bracket deep.
+    """
+
+    name: str
+    declaration: Pattern[str]
+    depth: int
+    body_open: Pattern[str]
+
+
+BLANK = Line(Kind.OTHER, "", "")
+
 LINE_COMMENT_RE = re.compile(r"^\s*(?://|#(?!!?\[)|\*|--)")
 BLOCK_COMMENT_OPEN_RE = re.compile(r"^\s*/\*")
-TRIPLE_QUOTE_RE = re.compile(r"(?<![\'\"`\\])(?:\"{3}|\'{3})")
-DOCSTRING_OPEN_RE = re.compile(r"^\s*[A-Za-z]{0,2}(?:\"{3}|\'{3})")
-TRAILING_COMMENT_RE = re.compile(r"(?://|#).*$")
+DOCSTRING_OPEN_RE = re.compile(r"^\s*[A-Za-z]{0,2}(?:\"{3}|'{3})")
+
+TOKEN_RE = re.compile(
+    r"(?P<triple>\"{3}|'{3})"
+    r"|(?P<string>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"
+    r"|(?P<comment>//.*|#(?!!?\[).*|/\*.*?\*/)"
+)
+BLOCK_CLOSE_RE = {
+    '"""': re.compile(r'(?<!\\)"""'),
+    "'''": re.compile(r"(?<!\\)'''"),
+    "*/": re.compile(r"\*/"),
+}
 
 PSEUDOCODE_RE = re.compile(
     r"\b("
@@ -50,8 +88,14 @@ PSEUDOCODE_RE = re.compile(
 )
 
 # Indented control-flow keywords strongly suggest leaked implementation logic.
+# `loop`, `select`, `do`, and `match` are also common field names, so they
+# count only in the exact shape of a statement.
 INDENTED_CONTROL_FLOW_RE = re.compile(
-    r"^[ \t]+(?:for|while|switch|if|elif|else|try|catch)\b(?:\s*[\(:{]|\s+\S)"
+    r"^[ \t]+(?:"
+    r"(?:async\s+)?(?:for|while|switch|if|elif|else|try|catch)\b(?:\s*[\(:{]|\s+\S)"
+    r"|(?:loop|select|do)\s*\{\s*$"
+    r"|match\s+(?!=)\S.*[{:]\s*$"
+    r")"
 )
 
 STUB_MARKER_RE = re.compile(
@@ -60,17 +104,34 @@ STUB_MARKER_RE = re.compile(
 
 SUBGOAL_MARKER_RE = re.compile(r"\bSUBGOAL\s*:")
 
-TEST_DECL_RE = re.compile(
-    r"^\s*(?:"
-    r"(?:async\s+)?def\s+test_\w+"
-    r"|(?:it|test)\s*\("
-    r"|func\s+Test(?!Main\s*\()[A-Z0-9_]\w*\s*\("
-    r"|#\[(?:\w+::)*test\s*[(\]]"
-    r")"
+FRAMEWORKS = (
+    Framework(
+        "Python pytest",
+        re.compile(r"^\s*(?:async\s+)?def\s+test_\w+"),
+        0,
+        re.compile(r":$"),
+    ),
+    Framework(
+        "JS/TS it/test",
+        re.compile(r"^\s*(?:it|test)\s*\("),
+        1,
+        re.compile(r"[^,(\s]\s*\{$"),
+    ),
+    Framework(
+        "Go func Test*",
+        re.compile(r"^\s*func\s+Test(?!Main\s*\()[A-Z0-9_]\w*\s*\("),
+        0,
+        re.compile(r"\{$"),
+    ),
+    Framework(
+        "Rust #[test]",
+        re.compile(r"^\s*#\[(?:\w+::)*test\s*[(\]]"),
+        0,
+        re.compile(r"\{$"),
+    ),
 )
 
 ANNOTATION_RE = re.compile(r"^\s*(?:@\w|#!?\[)")
-BODY_OPEN_RE = re.compile(r"[{:]\s*(?:(?://|#).*)?$")
 
 CLAIM_RE = re.compile(r"\bclaim\s*:\s*(.+)", re.IGNORECASE)
 CLAIM_TRAILER = " \t*/\"'"
@@ -87,6 +148,17 @@ VAGUE_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 
+VAGUE_PHRASE_RE = re.compile(
+    r"\b(?:"
+    r"works?\s+(?:correctly|properly|fine|as\s+(?:expected|intended))"
+    r"|should\s+work"
+    r"|returns?\s+(?:the\s+)?(?:expected|correct|valid|right)\s+(?:result|value|output)"
+    r"|handles?\s+(?:it|this|errors?|(?:all\s+)?cases?|everything)"
+    r"\s+(?:correctly|properly|gracefully)"
+    r")\b",
+    re.IGNORECASE,
+)
+
 
 def read_lines(path: Path) -> list[str]:
     try:
@@ -96,44 +168,59 @@ def read_lines(path: Path) -> list[str]:
         sys.exit(2)
 
 
-def classify(lines: list[str]) -> list[Kind]:
-    """Return the kind of each line, tracking block comments and triple-quoted strings."""
-    kinds: list[Kind] = []
+def split_code(line: str) -> tuple[str, str, str | None]:
+    """Split a line of code into its code, its comments, and the triple quote it leaves open."""
+    code: list[str] = []
+    comments: list[str] = []
+    pos = 0
+    while True:
+        token = TOKEN_RE.search(line, pos)
+        if token is None:
+            code.append(line[pos:])
+            return "".join(code), " ".join(comments), None
+        code.append(line[pos : token.start()])
+        pos = token.end()
+        if token.lastgroup == "comment":
+            comments.append(token.group())
+        elif token.lastgroup == "triple":
+            close = BLOCK_CLOSE_RE[token.group()].search(line, pos)
+            if close is None:
+                return "".join(code), " ".join(comments), token.group()
+            pos = close.end()
+
+
+def classify(lines: list[str]) -> list[Line]:
+    """Split each line, tracking block comments and triple-quoted strings across lines."""
+    entries: list[Line] = []
     closer: str | None = None
     inside = Kind.PROSE
     opened_at = 0
     for idx, line in enumerate(lines):
         if closer is not None:
-            kinds.append(inside)
-            if closer in line:
+            entries.append(Line(inside, "", line if inside is Kind.PROSE else ""))
+            if BLOCK_CLOSE_RE[closer].search(line):
                 closer = None
         elif not line.strip():
-            kinds.append(Kind.OTHER)
+            entries.append(BLANK)
         elif BLOCK_COMMENT_OPEN_RE.match(line):
-            kinds.append(Kind.PROSE)
+            entries.append(Line(Kind.PROSE, "", line))
             if "*/" not in line:
                 closer, inside = "*/", Kind.PROSE
         elif LINE_COMMENT_RE.match(line):
-            kinds.append(Kind.PROSE)
+            entries.append(Line(Kind.PROSE, "", line))
         else:
+            code, comment, opened = split_code(line)
             is_docstring = bool(DOCSTRING_OPEN_RE.match(line))
-            kinds.append(Kind.PROSE if is_docstring else Kind.CODE)
-            quotes = TRIPLE_QUOTE_RE.findall(line)
-            if quotes and quotes.count(quotes[0]) % 2:
-                closer, opened_at = quotes[0], idx
+            entries.append(
+                Line(Kind.PROSE, "", line) if is_docstring else Line(Kind.CODE, code, comment)
+            )
+            if opened:
+                closer, opened_at = opened, idx
                 inside = Kind.PROSE if is_docstring else Kind.OTHER
     if closer is not None and closer != "*/":
         # A string that never closes cannot compile, so its opener was misread.
-        kinds[opened_at + 1 :] = classify(lines[opened_at + 1 :])
-    return kinds
-
-
-def comment_text(line: str, kind: Kind) -> str:
-    """Return the part of the line that is a comment or docstring."""
-    if kind is Kind.PROSE:
-        return line
-    trailing = TRAILING_COMMENT_RE.search(line) if kind is Kind.CODE else None
-    return trailing.group() if trailing else ""
+        entries[opened_at + 1 :] = classify(lines[opened_at + 1 :])
+    return entries
 
 
 def check_impl(path: Path) -> tuple[list[str], list[str]]:
@@ -144,13 +231,13 @@ def check_impl(path: Path) -> tuple[list[str], list[str]]:
     has_stub = False
     has_subgoal = False
 
-    for idx, (line, kind) in enumerate(zip(lines, classify(lines)), start=1):
+    for idx, (line, entry) in enumerate(zip(lines, classify(lines)), start=1):
         if STUB_MARKER_RE.search(line):
             has_stub = True
         if SUBGOAL_MARKER_RE.search(line):
             has_subgoal = True
 
-        match = PSEUDOCODE_RE.search(comment_text(line, kind))
+        match = PSEUDOCODE_RE.search(entry.comment)
         if match:
             errors.append(
                 f"{path}:{idx}: pseudocode phrasing in comment "
@@ -158,10 +245,10 @@ def check_impl(path: Path) -> tuple[list[str], list[str]]:
             )
 
         stripped = line.strip()
-        if kind is not Kind.CODE or stripped.startswith("if TYPE_CHECKING"):
+        if stripped.startswith("if TYPE_CHECKING"):
             continue
 
-        if INDENTED_CONTROL_FLOW_RE.match(line):
+        if INDENTED_CONTROL_FLOW_RE.match(entry.code):
             errors.append(
                 f"{path}:{idx}: indented control-flow statement detected "
                 f"({stripped[:60]!r}); remove implementation code from scaffold"
@@ -181,56 +268,77 @@ def check_impl(path: Path) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
+def bracket_balance(code: str) -> int:
+    return sum(map(code.count, "([")) - sum(map(code.count, ")]"))
+
+
 def owned_prose(
-    lines: list[str], kinds: list[Kind], decl: int, next_decl: int, floor: int
+    entries: list[Line],
+    lines: list[str],
+    decl: int,
+    framework: Framework,
+    next_decl: int,
+    floor: int,
 ) -> tuple[list[str], int]:
     """Return the comment lines that the test at `decl` owns, and the next floor.
 
-    A test owns the comment block directly above it and its annotations, and
-    the comment block that opens its body. The body opens on the last line of
-    the unbroken run of code that starts at the declaration. `floor` is the
-    first line that the previous test does not own, so no line belongs to two
-    tests.
+    A test owns the comments directly above it and its annotations, the
+    comments inside its declaration, and the comment block that opens its
+    body. `floor` is the first line that the previous test does not own, so
+    no line belongs to two tests.
     """
-    head = decl
-    for idx in range(decl - 1, floor - 1, -1):
-        if kinds[idx] is not Kind.CODE:
-            break
-        if ANNOTATION_RE.match(lines[idx]):
-            head = idx
-
     above: list[str] = []
-    for idx in range(head - 1, floor - 1, -1):
-        if kinds[idx] is not Kind.PROSE:
+    depth = 0
+    for idx in range(decl - 1, floor - 1, -1):
+        entry = entries[idx]
+        if entry.kind is Kind.CODE:
+            depth -= bracket_balance(entry.code)
+            if depth == 0 and not ANNOTATION_RE.match(lines[idx]):
+                break
+        elif depth == 0:
+            if entry.kind is Kind.OTHER:
+                break
+            above.append(entry.comment)
+
+    inside: list[str] = []
+    depth = 0
+    for idx in range(decl, next_decl):
+        entry = entries[idx]
+        if entry.kind is Kind.PROSE:
+            inside.append(entry.comment)
+            continue
+        depth += bracket_balance(entry.code)
+        if entry.kind is Kind.OTHER or depth < framework.depth:
             break
-        above.append(lines[idx])
+        if depth == framework.depth and framework.body_open.search(entry.code.rstrip()):
+            end = idx + 1
+            while end < next_decl and entries[end].kind is Kind.OTHER:
+                end += 1
+            while end < next_decl and entries[end].kind is Kind.PROSE:
+                inside.append(entries[end].comment)
+                end += 1
+            return above + inside, end
 
-    body_top: list[str] = []
-    end = decl + 1
-    while end < next_decl and kinds[end] is Kind.CODE:
-        end += 1
-    if BODY_OPEN_RE.search(lines[end - 1]):
-        while end < next_decl and kinds[end] is Kind.PROSE:
-            body_top.append(lines[end])
-            end += 1
-
-    return above + body_top, end
+    return above, decl + 1
 
 
 def check_test(path: Path) -> tuple[list[str], list[str]]:
     lines = read_lines(path)
-    kinds = classify(lines)
+    entries = classify(lines)
     errors: list[str] = []
     warnings: list[str] = []
 
-    decls = [
-        idx
+    tests = [
+        (idx, framework)
         for idx, line in enumerate(lines)
-        if kinds[idx] is Kind.CODE and TEST_DECL_RE.match(line)
+        if entries[idx].kind is Kind.CODE
+        for framework in FRAMEWORKS
+        if framework.declaration.match(line)
     ]
+    next_decls = [idx for idx, _ in tests[1:]] + [len(lines)]
     floor = 0
-    for decl, next_decl in zip(decls, decls[1:] + [len(lines)]):
-        prose, floor = owned_prose(lines, kinds, decl, next_decl, floor)
+    for (decl, framework), next_decl in zip(tests, next_decls):
+        prose, floor = owned_prose(entries, lines, decl, framework, next_decl, floor)
         claims = (CLAIM_RE.search(line) for line in prose)
         claim_text = next(
             (match.group(1).strip(CLAIM_TRAILER) for match in claims if match), None
@@ -242,16 +350,20 @@ def check_test(path: Path) -> tuple[list[str], list[str]]:
                 f"{path}:{line_no}: test has no 'Claim:' comment; "
                 "put one directly above the test or first in its body"
             )
-        elif VAGUE_CLAIM_RE.match(claim_text) or len(claim_text.split()) < 4:
+        elif (
+            VAGUE_CLAIM_RE.match(claim_text)
+            or VAGUE_PHRASE_RE.search(claim_text)
+            or len(claim_text.split()) < 4
+        ):
             errors.append(
                 f"{path}:{line_no}: 'Claim:' is too vague ({claim_text!r}); "
                 "state the specific condition and invariant"
             )
 
-    if not decls:
+    if not tests:
+        checked = ", ".join(framework.name for framework in FRAMEWORKS)
         warnings.append(
-            f"{path}: no recognized test declarations found "
-            "(checked Python pytest, JS/TS it/test, Go func Test*, Rust #[test])"
+            f"{path}: no recognized test declarations found (checked {checked})"
         )
 
     return errors, warnings

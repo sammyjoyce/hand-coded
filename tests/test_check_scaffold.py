@@ -103,7 +103,156 @@ class DocumentedExamplesTest(ValidatorTestCase):
         self.assert_exit(VIOLATION, "test", "gotcha.test.ts", f"{comment}\nit('x', () => {{}});\n")
 
 
+TWO_FUNCTIONS = dedent(
+    '''\
+    FIRST_LINE
+
+
+    def lint(tree):
+        """Check every docstring.
+
+        SUBGOAL: Report each docstring that uses the wrong quotes.
+        """
+        for node in tree:
+            raise NotImplementedError
+
+
+    def report(errors):
+        """Print errors.
+
+        SUBGOAL: Emit one line per error.
+        """
+        raise NotImplementedError
+    '''
+)
+
+CONTROL_FLOW_ON_LINE_2 = {
+    "match.rs": "pub fn bucket(x: Option<u32>) -> u32 {\n    match x {\n        Some(v) => v,\n        None => todo!(),\n    }\n}\n",
+    "loop.rs": "pub fn poll() {\n    loop {\n        todo!()\n    }\n}\n",
+    "select.go": 'func wait(done chan bool) {\n\tselect {\n\tcase <-done:\n\t\tpanic("TODO")\n\t}\n}\n',
+    "async_for.py": "async def drain(stream):\n    async for chunk in stream:\n        raise NotImplementedError\n",
+    "match.py": "def route(command):\n    match command:\n        case _:\n            raise NotImplementedError\n",
+    "do.ts": 'function retry(): void {\n  do {\n    throw new Error("TODO");\n  } while (pending);\n}\n',
+}
+
+
 class ImplModeTest(ValidatorTestCase):
+    def test_triple_quote_in_string_or_comment_does_not_hide_later_code(self) -> None:
+        first_lines = {
+            "message.py": "ERROR_HINT = 'docstrings must use \"\"\" quotes'",
+            "codegen.py": "DOC_CLOSE = '    \"\"\"'",
+            "trailing.py": 'LIMIT = 3  # like a \"\"\" block',
+        }
+        for name, first_line in first_lines.items():
+            with self.subTest(name=name):
+                scaffold = TWO_FUNCTIONS.replace("FIRST_LINE", first_line)
+                output = self.assert_exit(VIOLATION, "impl", name, scaffold)
+                self.assertIn(f"{name}:9:", output)
+
+    def test_escaped_triple_quote_does_not_close_a_docstring(self) -> None:
+        scaffold = dedent(
+            '''\
+            def strip_docstrings(source):
+                """Remove docstrings.
+
+                Docstrings open with \\""" and close the same way.
+                SUBGOAL: Drop every docstring node.
+                """
+                for node in source:
+                    raise NotImplementedError
+
+
+            def keep():
+                """Keep the rest."""
+                raise NotImplementedError
+            '''
+        )
+        output = self.assert_exit(VIOLATION, "impl", "escaped.py", scaffold)
+        self.assertIn("escaped.py:7:", output)
+
+    def test_unclosed_triple_quote_does_not_hide_later_code(self) -> None:
+        scaffold = 'const fence = /"""/;\nfunction f() {\n  if (ready) run();\n}\n// TODO\n'
+        output = self.assert_exit(VIOLATION, "impl", "fence.ts", scaffold)
+        self.assertIn("fence.ts:3:", output)
+
+    def test_control_flow_after_one_line_docstring_is_a_violation(self) -> None:
+        scaffold = dedent(
+            '''\
+            def merge(records):
+                """Coalesce duplicate records."""
+                for record in records:
+                    raise NotImplementedError
+            '''
+        )
+        output = self.assert_exit(VIOLATION, "impl", "one_line.py", scaffold)
+        self.assertIn("one_line.py:3:", output)
+
+    def test_each_control_flow_keyword_is_a_violation(self) -> None:
+        for name, scaffold in CONTROL_FLOW_ON_LINE_2.items():
+            with self.subTest(name=name):
+                output = self.assert_exit(VIOLATION, "impl", name, scaffold)
+                self.assertIn(f"{name}:2:", output)
+
+    def test_field_named_like_a_keyword_is_not_control_flow(self) -> None:
+        scaffold = dedent(
+            """\
+            export interface Query {
+              select: string[];
+              match: RegExpMatchArray;
+              loop: boolean;
+              do: () => void;
+            }
+
+            export function run(query: Query): void {
+              // SUBGOAL: Execute the query against one snapshot.
+              throw new Error("TODO");
+            }
+            """
+        )
+        self.assert_exit(PASSED, "impl", "query.ts", scaffold)
+
+    def test_assignment_to_a_name_like_a_keyword_is_not_control_flow(self) -> None:
+        scaffold = dedent(
+            """\
+            class Route:
+                match = {
+                    "kind": "prefix",
+                }
+
+                def resolve(self):
+                    # SUBGOAL: Pick the handler for one request path.
+                    raise NotImplementedError
+            """
+        )
+        self.assert_exit(PASSED, "impl", "route.py", scaffold)
+
+    def test_indented_type_checking_guard_is_not_control_flow(self) -> None:
+        scaffold = dedent(
+            """\
+            class Store:
+                if TYPE_CHECKING:
+                    from typing import Self
+
+                def get(self):
+                    # SUBGOAL: Return the stored value for one key.
+                    raise NotImplementedError
+            """
+        )
+        self.assert_exit(PASSED, "impl", "store.py", scaffold)
+
+    def test_comment_marker_inside_a_string_is_not_a_comment(self) -> None:
+        lines = {
+            "url.ts": 'throw new Error("TODO: see https://wiki/x and return null if missing");',
+            "usage.py": 'HELP = "Usage: #1 initialize a project, #2 run it"  # TODO',
+        }
+        for name, line in lines.items():
+            with self.subTest(name=name):
+                self.assert_exit(PASSED, "impl", name, line + "\n")
+
+    def test_pseudocode_in_trailing_block_comment_is_a_violation(self) -> None:
+        scaffold = 'function f() {\n  throw new Error("TODO"); /* loop over items and push each to the map */\n}\n'
+        self.assert_exit(VIOLATION, "impl", "block.ts", scaffold)
+
     def test_wrapped_docstring_line_is_not_control_flow(self) -> None:
         scaffold = dedent(
             '''\
@@ -203,6 +352,21 @@ class ImplModeTest(ValidatorTestCase):
         output = self.assert_exit(VIOLATION, "impl", "trailing.py", scaffold)
         self.assertIn("trailing.py:3:", output)
 
+    def test_pseudocode_phrase_inside_a_string_literal_is_not_a_violation(self) -> None:
+        scaffold = dedent(
+            '''\
+            GUARD = """
+                if found then return; end if;
+            """
+
+
+            def install_guard(db):
+                # SUBGOAL: Install the guard before the first write.
+                raise NotImplementedError
+            '''
+        )
+        self.assert_exit(PASSED, "impl", "guard.py", scaffold)
+
     def test_scaffold_without_subgoal_marker_gets_a_warning(self) -> None:
         scaffold = dedent(
             """\
@@ -288,6 +452,69 @@ CLAIM_PLACEMENTS = {
         async fn dedups_retries() {{
             todo!()
         }}
+        """,
+    "nested_describe.test.ts": f"""\
+        describe("reserveInventory", () => {{
+          // {CLAIM}
+          it("deduplicates", () => {{
+            throw new Error("TODO: write assertions");
+          }});
+          describe("when stock runs out", () => {{
+            // {CLAIM}
+            it("rejects", () => {{
+              throw new Error("TODO: write assertions");
+            }});
+          }});
+        }});
+        """,
+    "nested_classes_test.py": f'''\
+        class TestReserve:
+            # {CLAIM}
+            def test_dedup(self):
+                raise NotImplementedError("TODO: write assertions")
+            class TestOutOfStock:
+                # {CLAIM}
+                def test_rejects(self):
+                    raise NotImplementedError("TODO: write assertions")
+        ''',
+    "comment_in_decorator_test.py": f'''\
+        # {CLAIM}
+        @pytest.mark.parametrize(
+            "raw",
+            [
+                " a",
+                # tab-indented input from legacy exports
+                "\\ta",
+            ],
+        )
+        def test_strips_whitespace(raw):
+            raise NotImplementedError("TODO: write assertions")
+        ''',
+    "blank_first_line_test.go": f"""\
+        func TestDedup(t *testing.T) {{
+
+        \t// {CLAIM}
+        \tpanic("TODO: write assertions")
+        }}
+        """,
+    "comment_after_attribute_test.rs": f"""\
+        #[test]
+        // {CLAIM}
+        fn dedups_retries() {{
+            todo!()
+        }}
+        """,
+    "wrapped_options.test.ts": f"""\
+        test(
+          "checks out",
+          {{
+            tag: "@smoke",
+          }},
+          async ({{ page }}) => {{
+            // {CLAIM}
+            throw new Error("TODO: write assertions");
+          }},
+        );
         """,
     "body_comment_test.rs": f"""\
         #[test]
@@ -403,7 +630,6 @@ class ClaimOwnershipTest(ValidatorTestCase):
     def test_one_line_test_does_not_take_the_claim_of_a_later_group(self) -> None:
         text = f"""\
             it("adds", () => expect(add(1, 2)).toBe(3));
-
             describe("reserveInventory", () => {{
               // {CLAIM}
               it("deduplicates", () => {{
@@ -411,7 +637,72 @@ class ClaimOwnershipTest(ValidatorTestCase):
               }});
             }});
             """
-        self.assert_only_reported(1, 5, "group_after.test.ts", text)
+        self.assert_only_reported(1, 4, "group_after.test.ts", text)
+
+    def test_one_line_python_test_does_not_take_the_claim_of_a_later_class(self) -> None:
+        text = f'''\
+            def test_dedup(): ...
+
+
+            class TestRollback:
+                # {CLAIM}
+                def test_rollback(self):
+                    raise NotImplementedError("TODO: write assertions")
+            '''
+        self.assert_only_reported(1, 6, "class_after_test.py", text)
+
+    def test_claim_that_does_not_touch_the_test_is_not_owned(self) -> None:
+        separators = {"statement.test.ts": "const fixture = makeFixture();", "blank.test.ts": ""}
+        for filename, separator in separators.items():
+            with self.subTest(filename=filename):
+                text = f'// {CLAIM}\n{separator}\nit("deduplicates", () => {{\n  throw new Error("TODO");\n}});\n'
+                self.assert_exit(VIOLATION, "test", filename, text)
+
+    def test_claim_nested_below_the_body_opening_is_not_owned(self) -> None:
+        fixtures = {
+            "callback.test.ts": f"""\
+                it("retries", async () => {{
+                  await page.route("**/api/holds", async (route) => {{
+                    // {CLAIM}
+                    await route.abort();
+                  }});
+                  throw new Error("TODO: write assertions");
+                }});
+                """,
+            "table_test.go": f"""\
+                func TestReserve(t *testing.T) {{
+                \tcases := []struct{{ name string }}{{
+                \t\t// {CLAIM}
+                \t\t{{name: "dedup"}},
+                \t}}
+                \tpanic("TODO: write assertions")
+                }}
+                """,
+        }
+        for filename, text in fixtures.items():
+            with self.subTest(filename=filename):
+                self.assert_exit(VIOLATION, "test", filename, dedent(text))
+
+    def test_one_line_python_test_does_not_take_the_next_claim(self) -> None:
+        text = f'''\
+            def test_dedup(): ...
+            # {CLAIM}
+            def test_rollback():
+                raise NotImplementedError("TODO: write assertions")
+            '''
+        self.assert_only_reported(1, 3, "one_line_test.py", text)
+
+    def test_vague_phrase_inside_a_longer_claim_is_a_violation(self) -> None:
+        claims = (
+            "the parser works correctly",
+            "it should work as expected",
+            "returns the expected result",
+            "handles errors correctly in all cases",
+            "works correctly for valid input",
+        )
+        for claim in claims:
+            with self.subTest(claim=claim):
+                self.assert_exit(VIOLATION, "test", "vague.test.ts", f"// Claim: {claim}\nit('x', () => {{}});\n")
 
     def test_test_inside_block_comment_needs_no_claim(self) -> None:
         text = """\
@@ -436,13 +727,10 @@ class FileAccessTest(ValidatorTestCase):
         self.assertNotIn("Traceback", output)
 
     def test_byte_order_mark_does_not_hide_the_first_line(self) -> None:
-        path = self.workdir / "bom.py"
-        path.write_bytes(
-            b"\xef\xbb\xbf# Create a map and loop over the records\n"
-            b"def merge():\n    raise NotImplementedError\n"
-        )
-        result = self.run_validator("impl", path)
-        self.assertEqual(VIOLATION, result.returncode, result.stdout + result.stderr)
+        path = self.workdir / "bom.test.ts"
+        path.write_bytes(b"\xef\xbb\xbf" + f"// {CLAIM}\nit('x', () => {{}});\n".encode())
+        result = self.run_validator("test", path)
+        self.assertEqual(PASSED, result.returncode, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
