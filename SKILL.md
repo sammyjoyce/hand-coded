@@ -154,6 +154,10 @@ python3 scripts/check_scaffold.py --mode test <test_file1> <test_file2>
 
 Fix every missing or vague `Claim:` comment before you finish.
 
+The validator does not see pending or skipped declarations, such as
+`it.todo`, `it.skip`, or `test.todo`, so a clean run does not show that rule 5
+holds. Search the test files for them yourself.
+
 ## Phase 4: Conceptual support and review
 
 ### While the user writes code
