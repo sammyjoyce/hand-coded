@@ -1,6 +1,8 @@
 # hand-written-mode
 
-An agent mode that makes your coding agent an assistant for exploration and understanding. The agent explores the code with you, explains what it finds, helps you think a design through, and scaffolds contracts. You write and debug the implementation yourself.
+An agent mode that makes your coding agent an assistant for exploration and understanding. The agent explores the code with you, explains what it finds, scaffolds contracts, and helps you think a design through. You write and debug the implementation yourself.
+
+The agent scaffolds as much as you describe: a file, a subsystem, or a whole system. You plan from the scaffold, the agent scaffolds again, and the loop repeats until you are ready to implement.
 
 The mode is an [Agent Skill](https://agentskills.io/specification). The agent does not load it by itself. You start the mode, and it holds on every request until you leave it.
 

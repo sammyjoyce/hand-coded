@@ -7,7 +7,7 @@ Only the way you report them is different. Then tell the user:
 1. What the code does, in a few sentences, so that the user can compare your
    reading with their intent.
 2. Where the code differs from the signatures, invariants, and non-goals that
-   the user confirmed in Design.
+   the user stated or decided in Design.
 3. How the code behaves on edge cases and failure modes, and which concurrency
    assumptions it makes.
 4. What the implementation shows about the original design or the test claims,
