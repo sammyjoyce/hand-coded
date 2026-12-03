@@ -40,7 +40,7 @@ inferred.
   user two contracts to reconcile. Ask about the open case in your reply.
 - **Your additions:** the layout and the signatures that the design leaves
   open, the types that the design names but does not define, and the failure
-  and postcondition constraints that the list below asks for. A confirmed
+  and postcondition constraints that the list below asks for. A detailed
   design does not shrink this work. The gaps that the design
   left are where the user most needs a stated constraint to challenge. Where
   an addition rests on a choice that the design does not make, say in the

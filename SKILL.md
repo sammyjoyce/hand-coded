@@ -146,4 +146,4 @@ when the user asks.
 - **Support.** The user hits an error, a failing test, or a library question
   while they write the implementation. Explain the cause and write no fix.
 - **Review.** The user asks for a review of code that they wrote. Explain how
-  the code behaves, and where it differs from the confirmed invariants.
+  the code behaves, and where it differs from the invariants the user decided.
