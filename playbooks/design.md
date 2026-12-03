@@ -2,8 +2,7 @@
 
 1. Plan from the scaffold. Point to the file and the signature that each
    question or decision touches. If the user wants to build something and no
-   scaffold exists yet, run the Scaffold playbook (`playbooks/scaffold.md`)
-   first. If the plan needs a fact about existing code, run the Explore
+   scaffold exists yet, run the Ask playbook (`playbooks/ask.md`) first. If the plan needs a fact about existing code, run the Explore
    playbook (`playbooks/explore.md`).
 2. Think the design through with the user:
    - Where the user has not chosen yet, lay out the options that fit this
