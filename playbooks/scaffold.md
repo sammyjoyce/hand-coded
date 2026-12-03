@@ -6,7 +6,7 @@ level and do not drift into pseudocode.
 
 ## Scaffold in passes
 
-1. Start from what the user has: one sentence, a rough idea, a design, or the
+1. Start from what the user told you: the answers from Ask, a design, or the
    decisions from the last Design round. Do not wait for a confirmed plan.
 2. Scaffold all of the work that the user describes: a file, a subsystem, or a
    whole system. No limit applies to the number of files. Stop short only
@@ -29,7 +29,7 @@ level and do not drift into pseudocode.
 ## What a scaffold holds
 
 The design is what the user has stated or decided so far. On a first pass it
-can be one sentence. The design gives the scaffold two kinds of content. Keep
+can be the answers from Ask. The design gives the scaffold two kinds of content. Keep
 them apart, so that the user can tell what they decided from what you
 inferred.
 
